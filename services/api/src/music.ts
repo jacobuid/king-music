@@ -16,16 +16,19 @@ export async function musicRoutes(request: Request, env: Env, profile: {id:strin
     if(profile.role!=='adult')return json({error:'Adult profile required'},403)
     const target=await env.DB.prepare('SELECT p.id FROM playlists p JOIN profiles owner ON owner.id=p.profile_id WHERE p.id=? AND owner.user_id=?').bind(assignment[1],profile.user_id).first()
     if(!target)return json({error:'Playlist not found'},404)
-    const body=await request.json() as {profileIds?:unknown}
-    if(!Array.isArray(body.profileIds)||body.profileIds.length>100||body.profileIds.some(id=>typeof id!=='string'||!id))return json({error:'Choose valid child profiles'},400)
-    const ids=[...new Set(body.profileIds as string[])]
-    const children=await env.DB.prepare("SELECT id FROM profiles WHERE user_id=? AND role='kids'").bind(profile.user_id).all<{id:string}>()
-    if(ids.some(id=>!children.results.some(child=>child.id===id)))return json({error:'Child profile not found'},404)
+    const body=await request.json() as {profileId?:unknown}
+    if(typeof body.profileId!=='string'||!body.profileId)return json({error:'Choose one profile'},400)
+    const recipient=await env.DB.prepare("SELECT id,role FROM profiles WHERE id=? AND user_id=?").bind(body.profileId,profile.user_id).first<{id:string;role:string}>()
+    if(!recipient)return json({error:'Profile not found'},404)
     await env.DB.batch([
-      env.DB.prepare('DELETE FROM playlist_assignments WHERE playlist_id=?').bind(assignment[1]),
-      ...ids.map(id=>env.DB.prepare('INSERT INTO playlist_assignments(playlist_id,profile_id) VALUES(?,?)').bind(assignment[1],id))
+      ...(recipient.role==='kids'?[
+        env.DB.prepare('UPDATE media SET kids_allowed=1 WHERE user_id=? AND id IN (SELECT media_id FROM playlist_tracks WHERE playlist_id=?)').bind(profile.user_id,assignment[1]),
+        env.DB.prepare('UPDATE import_jobs SET kids_allowed=1 WHERE user_id=? AND id IN (SELECT job_id FROM import_playlist_tracks WHERE playlist_id=?)').bind(profile.user_id,assignment[1])
+      ]:[]),
+      env.DB.prepare('UPDATE playlists SET profile_id=? WHERE id=?').bind(body.profileId,assignment[1]),
+      env.DB.prepare('DELETE FROM playlist_assignments WHERE playlist_id=?').bind(assignment[1])
     ])
-    return json({assignedProfileIds:ids})
+    return json({ownerId:body.profileId})
   }
   if (path === '/api/playlists' && request.method === 'POST') {
     const body = await request.json() as {name?:string;mediaIds?:unknown}
