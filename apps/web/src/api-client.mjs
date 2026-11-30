@@ -1,4 +1,4 @@
-﻿export function createApiClient({ baseUrl = '', getToken, getAccessToken, getProfileToken = () => '', getManageToken = () => '', requireBaseUrl = false, fetchImpl = fetch }) {
+﻿export function createApiClient({ baseUrl = '', getToken, getAccessToken, getProfileToken = () => '', getManageToken = () => '', requireBaseUrl = false, onProfileExpired = () => {}, fetchImpl = fetch }) {
   return async function request(path, options = {}) {
     if (requireBaseUrl && !baseUrl.trim()) {
       throw new Error('The music API is not configured. Set VITE_API_URL to the deployed API URL and rebuild the web app.')
@@ -21,6 +21,7 @@
     }
     let data
     try { data = await response.json() } catch { throw new Error('The music API returned invalid JSON. Please try again.') }
+    if (!response.ok && data?.code === 'PROFILE_ACCESS_EXPIRED') onProfileExpired()
     if (!response.ok) throw new Error(data?.error || `Music API request failed (${response.status}).`)
     return data
   }

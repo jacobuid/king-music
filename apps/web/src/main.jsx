@@ -1,3 +1,4 @@
+import {watchProfileExpiry} from './profile-expiry.mjs'
 import {SongRequests} from './SongRequests'
 import {PlaylistScopeControl} from './PlaylistScopeControl'
 import './pwa-viewport'
@@ -43,6 +44,7 @@ function App() {
   const searchInput=useRef(null),startupRoute=useRef(readPageHash(window.location.hash)),navigationRevision=useRef(0)
   const generation=useRef(0),sharedSongOpened=useRef(null),activityProfile=useRef(null),playlistRefreshId=useRef(0)
   const [authView,setAuthView]=useState('signin'), [profiles,setProfiles]=useState([]), [profile,setProfile]=useState(null), [token,setToken]=useState('')
+  const [accessExpires,setAccessExpires]=useState(null)
   const [pending,setPending]=useState(null), [pin,setPin]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false)
   const [section,setSection]=useState('home'), [tracks,setTracks]=useState([]), [playlists,setPlaylists]=useState([]), [filter,setFilter]=useState(null), [query,setQuery]=useState('')
   const [playlistCreateOpen,setPlaylistCreateOpen]=useState(false)
@@ -50,7 +52,8 @@ function App() {
   const [profileForm,setProfileForm]=useState(false),[albumForPlaylist,setAlbumForPlaylist]=useState(null)
   const [homeActivity,setHomeActivity]=useState(emptyHomeActivity)
   activityProfile.current=profile?.id
-  const request = createApiClient({ baseUrl: api, getToken, getAccessToken, getProfileToken: () => token, getManageToken: () => manageToken, requireBaseUrl: import.meta.env.PROD })
+  const requestGeneration=generation.current
+  const request = createApiClient({ baseUrl: api, getToken, getAccessToken, getProfileToken: () => token, getManageToken: () => manageToken, requireBaseUrl: import.meta.env.PROD, onProfileExpired:()=>{if(requestGeneration===generation.current&&(token||manageToken))expireProfile()} })
   const playback=usePlaybackQueue({request,profileId:profile?.id,onPlayed:(song,lastPlayedAt)=>{setHomeActivity(activity=>recentSong(activity,song.id,lastPlayedAt));setTracks(items=>items.map(item=>item.id===song.id?{...item,playCount:(item.playCount||0)+1}:item));refreshPlaylists().catch(()=>{})}})
   usePageHistory({scope:profile&&user?.id?`${user.id}:${profile.id}`:null,page:{section,filter,query,profileForm,editingProfileId:editingProfile?.id||null},onRestore:page=>{
     navigationRevision.current++
@@ -67,7 +70,9 @@ function App() {
   }})
   const current=playback.current
   async function run(action){setError('');setBusy(true);try{await action()}catch(e){setError(e.message)}finally{setBusy(false)}}
-  function clear(){setPlaylistScope('mine');setPlaylistCreateOpen(false);setAlbumForPlaylist(null);setHomeActivity(emptyHomeActivity());setOwnAvatarOpen(false);setAvatarError('');setEditingProfile(null);setManageToken('');setPasswordOpen(false);setProfileProof('');navigationRevision.current++;generation.current++;setProfile(null);setToken('');setTracks([]);setPlaylists([]);playback.clear();setFilter(null);setSection('home');setPending(null);setPin('');setProfileForm(false)}
+  function clear(){setAccessExpires(null);setPlaylistScope('mine');setPlaylistCreateOpen(false);setAlbumForPlaylist(null);setHomeActivity(emptyHomeActivity());setOwnAvatarOpen(false);setAvatarError('');setEditingProfile(null);setManageToken('');setPasswordOpen(false);setProfileProof('');navigationRevision.current++;generation.current++;setProfile(null);setToken('');setTracks([]);setPlaylists([]);playback.clear();setFilter(null);setSection('home');setPending(null);setPin('');setProfileForm(false)}
+  function expireProfile(){startupRoute.current=null;clear();setQuery('');setError('Your profile access has expired. Select a profile to continue.');window.history.replaceState(null,'',window.location.pathname+window.location.search)}
+  useEffect(()=>{if(!profile||!accessExpires)return;return watchProfileExpiry({expires:accessExpires,onExpire:expireProfile})},[profile?.id,accessExpires])
   useEffect(()=>{clear();setProfiles([]);if(isSignedIn) run(async()=>setProfiles(await request('/api/profiles')))},[isSignedIn,user?.id])
   useEffect(()=>{
     let cancelled=false
@@ -92,7 +97,7 @@ function App() {
     })
     return()=>{cancelled=true}
   },[profile,token])
-  async function unlock(e,enteredPin=pin){e?.preventDefault();await run(async()=>{const result=await request(`/api/profiles/${pending.id}/unlock`,{method:'POST',body:JSON.stringify({pin:enteredPin})});generation.current++;setToken(result.token);setProfile(pending);setSection('home');setPending(null);setPin('')})}
+  async function unlock(e,enteredPin=pin){e?.preventDefault();await run(async()=>{const result=await request(`/api/profiles/${pending.id}/unlock`,{method:'POST',body:JSON.stringify({pin:enteredPin})});generation.current++;setToken(result.token);setAccessExpires(result.expires);setProfile(pending);setSection('home');setPending(null);setPin('')})}
   async function createProfile(e){e.preventDefault();const form=new FormData(e.currentTarget),values=Object.fromEntries(form);if(!values.avatar)delete values.avatar;await run(async()=>{const p=await request('/api/profiles',{method:'POST',headers:{'X-Reauthentication-Proof':profileProof},body:JSON.stringify(values)});setProfiles(v=>[...v,p]);setProfileForm(false);setProfileProof('')})}
   async function changeOwnAvatar(avatar){
     if(!profile||!token)return
@@ -132,7 +137,7 @@ function App() {
   async function passwordVerified(result) {
     if(passwordAction==='profile:create'){setEditingProfile(null);setProfileProof(result.proof);setPasswordOpen(false);setProfileForm(true);return}
     const access=await request(passwordAction==='profiles:manage'?'/api/manage/profiles/unlock':'/api/manage/unlock',{method:'POST',headers:{'X-Reauthentication-Proof':result.proof},body:'{}'})
-    startupRoute.current=null;navigationRevision.current++;generation.current++;setToken('');setManageToken(access.token);setProfile(access.profile);playback.clear();setSection(passwordAction==='profiles:manage'?'profiles':'admin');setPasswordOpen(false)
+    startupRoute.current=null;navigationRevision.current++;generation.current++;setToken('');setManageToken(access.token);setAccessExpires(access.expires);setProfile(access.profile);playback.clear();setSection(passwordAction==='profiles:manage'?'profiles':'admin');setPasswordOpen(false)
   }
   function passwordGate(){return <PasswordGate open={passwordOpen} action={passwordAction} onClose={()=>setPasswordOpen(false)} onVerified={passwordVerified}/>}
 

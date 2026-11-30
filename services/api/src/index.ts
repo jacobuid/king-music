@@ -35,8 +35,8 @@ export default {
       if (profileResponse) return withCors(profileResponse, cors)
       const manager = await managementAccess(request,env,userId)
       const active = await profileAccess(request, env, userId) || manager
+      if (!active) return withCors(json({ error: 'Your profile access has expired. Select a profile to continue.', code: 'PROFILE_ACCESS_EXPIRED' }, 403), cors)
       if (/^\/api\/admin\/(catalog|uploads|imports)(\/|$)/.test(path) && active?.role!=='adult') return withCors(json({error:'Adult profile required'},403),cors)
-      if (!active) return withCors(json({ error: 'Unlock a profile first' }, 403), cors)
       const requestResponse=await songRequestRoutes(request,env,active)
       if(requestResponse)return withCors(requestResponse,cors)
       const importResponse = await importRoutes(request, env, active)
