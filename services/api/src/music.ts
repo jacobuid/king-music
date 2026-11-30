@@ -11,6 +11,22 @@ export async function musicRoutes(request: Request, env: Env, profile: {id:strin
   const orderResponse=await playlistOrderRoute(request,env,profile)
   if(orderResponse)return orderResponse
   if(path==='/api/playlists'&&request.method==='GET')return json(await accountPlaylists(env,profile))
+  const assignment=path.match(/^\/api\/playlists\/([^/]+)\/assignments$/)
+  if(assignment&&request.method==='POST') {
+    if(profile.role!=='adult')return json({error:'Adult profile required'},403)
+    const target=await env.DB.prepare('SELECT p.id FROM playlists p JOIN profiles owner ON owner.id=p.profile_id WHERE p.id=? AND owner.user_id=?').bind(assignment[1],profile.user_id).first()
+    if(!target)return json({error:'Playlist not found'},404)
+    const body=await request.json() as {profileIds?:unknown}
+    if(!Array.isArray(body.profileIds)||body.profileIds.length>100||body.profileIds.some(id=>typeof id!=='string'||!id))return json({error:'Choose valid child profiles'},400)
+    const ids=[...new Set(body.profileIds as string[])]
+    const children=await env.DB.prepare("SELECT id FROM profiles WHERE user_id=? AND role='kids'").bind(profile.user_id).all<{id:string}>()
+    if(ids.some(id=>!children.results.some(child=>child.id===id)))return json({error:'Child profile not found'},404)
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM playlist_assignments WHERE playlist_id=?').bind(assignment[1]),
+      ...ids.map(id=>env.DB.prepare('INSERT INTO playlist_assignments(playlist_id,profile_id) VALUES(?,?)').bind(assignment[1],id))
+    ])
+    return json({assignedProfileIds:ids})
+  }
   if (path === '/api/playlists' && request.method === 'POST') {
     const body = await request.json() as {name?:string;mediaIds?:unknown}
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.length>80) return json({error:'Enter a playlist name (up to 80 characters)'},400)
@@ -29,6 +45,7 @@ export async function musicRoutes(request: Request, env: Env, profile: {id:strin
     if(profile.role!=='adult'&&target.creatorId!==profile.id)return json({error:'Only adults or the playlist creator can edit this playlist'},403)
     if(request.method==='DELETE'){
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM playlist_assignments WHERE playlist_id=?').bind(playlistMatch[1]),
         env.DB.prepare('DELETE FROM playlist_cover_uploads WHERE playlist_id=?').bind(playlistMatch[1]),
         env.DB.prepare('DELETE FROM import_playlist_tracks WHERE playlist_id=?').bind(playlistMatch[1]),
         env.DB.prepare('DELETE FROM playlist_tracks WHERE playlist_id=?').bind(playlistMatch[1]),
