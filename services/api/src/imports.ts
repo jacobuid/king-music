@@ -92,6 +92,7 @@ export async function importRoutes(request: Request, env: Env, profile: { id: st
   }
   const retry = path.match(/^\/api\/admin\/imports\/([a-f0-9-]+)\/retry$/)
   let songs: Song[],sourcePlaylistName=''
+  if(body.kidsAllowed!==undefined&&typeof body.kidsAllowed!=='boolean')return json({error:'Invalid kids availability option'},400)
   if(body.createPlaylist!==undefined&&(path!=='/api/admin/imports/playlist'||typeof body.createPlaylist!=='boolean'))return json({error:'Invalid playlist option'},400)
   if (retry) {
     const job = await env.DB.prepare("SELECT * FROM import_jobs WHERE id=? AND user_id=? AND status='failed'").bind(retry[1],profile.user_id).first<Job>()
@@ -124,7 +125,7 @@ export async function importRoutes(request: Request, env: Env, profile: { id: st
   const mediaRows:{id:string;youtube_video_id:string}[]=[]
   for(let offset=0;offset<ids.length;offset+=99){const part=ids.slice(offset,offset+99);const result=await env.DB.prepare(`SELECT id,youtube_video_id FROM media WHERE user_id=? AND youtube_video_id IN (${part.map(()=>'?').join(',')})`).bind(profile.user_id,...part).all<{id:string;youtube_video_id:string}>();mediaRows.push(...result.results)}
   const mediaByVideo = new Map(mediaRows.map(m=>[m.youtube_video_id,m.id]))
-  const inserts = songs.filter(song=>!mediaByVideo.has(song.videoId)).map(song=>env.DB.prepare("INSERT INTO import_jobs(id,profile_id,user_id,video_id,title,artist,album,thumbnail_url) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM import_jobs WHERE user_id=? AND created_at>=datetime('now','-1 day'))<500 OR EXISTS(SELECT 1 FROM import_jobs WHERE user_id=? AND video_id=? AND status='failed') ON CONFLICT(user_id,video_id) DO UPDATE SET status='queued',error=NULL,progress=0,progress_stage='queued',updated_at=CURRENT_TIMESTAMP WHERE import_jobs.status='failed' RETURNING *").bind(crypto.randomUUID(),profile.id,profile.user_id,song.videoId,clean(song.title,200)||'Importing song',clean(song.artist,200),clean(song.album,200),thumbnailUrl(song.thumbnail),profile.user_id,profile.user_id,song.videoId))
+  const inserts = songs.filter(song=>!mediaByVideo.has(song.videoId)).map(song=>env.DB.prepare("INSERT INTO import_jobs(id,profile_id,user_id,video_id,title,artist,album,thumbnail_url,kids_allowed) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM import_jobs WHERE user_id=? AND created_at>=datetime('now','-1 day'))<500 OR EXISTS(SELECT 1 FROM import_jobs WHERE user_id=? AND video_id=? AND status='failed') ON CONFLICT(user_id,video_id) DO UPDATE SET kids_allowed=MAX(import_jobs.kids_allowed,excluded.kids_allowed),status='queued',error=NULL,progress=0,progress_stage='queued',updated_at=CURRENT_TIMESTAMP WHERE import_jobs.status='failed' RETURNING *").bind(crypto.randomUUID(),profile.id,profile.user_id,song.videoId,clean(song.title,200)||'Importing song',clean(song.artist,200),clean(song.album,200),thumbnailUrl(song.thumbnail),body.kidsAllowed===true?1:0,profile.user_id,profile.user_id,song.videoId))
   const inserted = inserts.length ? await env.DB.batch<Job>(inserts) : []
   const newlyQueued = new Set(inserted.flatMap(result=>result.results.map(job=>job.id)))
   const jobs: Job[] = []
@@ -135,6 +136,10 @@ export async function importRoutes(request: Request, env: Env, profile: { id: st
   let limited=0
   for(let position=0;position<songs.length;position++){
     const song=songs[position],mediaId=mediaByVideo.get(song.videoId),job=byVideo.get(song.videoId)
+    if(body.kidsAllowed===true){
+      if(mediaId)await env.DB.prepare('UPDATE media SET kids_allowed=1 WHERE id=? AND user_id=?').bind(mediaId,profile.user_id).run()
+      if(job)await env.DB.prepare('UPDATE import_jobs SET kids_allowed=1 WHERE id=? AND user_id=?').bind(job.id,profile.user_id).run()
+    }
     if(mediaId){
       if(targetPlaylist&&creatingPlaylist)await env.DB.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id,media_id,position) VALUES(?,?,?)').bind(targetPlaylist,mediaId,position+1).run()
       else if(targetPlaylist)await env.DB.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id,media_id,position) SELECT ?,?,COALESCE(MAX(position),0)+1 FROM playlist_tracks WHERE playlist_id=?').bind(targetPlaylist,mediaId,targetPlaylist).run()
@@ -190,7 +195,7 @@ export async function importCallback(request: Request, env: Env): Promise<Respon
     let enriched
     try { enriched=await enrichmentStatements(env,job.id,b.enrichment) } catch { return json({error:'Artwork or lyrics data is invalid'},409) }
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO media(id,title,artist,album,video_key,mime_type,category,kids_allowed,user_id,youtube_video_id,thumbnail_url,thumbnail_key) VALUES(?,?,?,?,?,'audio/mp4','Music',EXISTS(SELECT 1 FROM song_requests WHERE user_id=? AND video_id=? AND status='approved'),?,?,?,?) ON CONFLICT(user_id,youtube_video_id) WHERE youtube_video_id IS NOT NULL DO NOTHING").bind(job.id,clean(b.title,200)||job.title,clean(b.artist,200)||job.artist,clean(b.album,200)||job.album,`music/${job.id}.m4a`,job.user_id,job.video_id,job.user_id,job.video_id,job.thumbnail_url,enriched.coverKey),
+      env.DB.prepare("INSERT INTO media(id,title,artist,album,video_key,mime_type,category,kids_allowed,user_id,youtube_video_id,thumbnail_url,thumbnail_key) VALUES(?,?,?,?,?,'audio/mp4','Music',(EXISTS(SELECT 1 FROM import_jobs WHERE id=? AND kids_allowed=1) OR EXISTS(SELECT 1 FROM song_requests WHERE user_id=? AND video_id=? AND status='approved')),?,?,?,?) ON CONFLICT(user_id,youtube_video_id) WHERE youtube_video_id IS NOT NULL DO NOTHING").bind(job.id,clean(b.title,200)||job.title,clean(b.artist,200)||job.artist,clean(b.album,200)||job.album,`music/${job.id}.m4a`,job.id,job.user_id,job.video_id,job.user_id,job.video_id,job.thumbnail_url,enriched.coverKey),
       ...enriched.statements,
       env.DB.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id,media_id,position) SELECT ip.playlist_id,m.id,ip.position FROM import_playlist_tracks ip JOIN media m ON m.youtube_video_id=? AND m.user_id=? WHERE ip.job_id=?').bind(job.video_id,job.user_id,job.id),
       env.DB.prepare("INSERT OR IGNORE INTO playlist_tracks(playlist_id,media_id,position) SELECT DISTINCT rp.playlist_id,m.id,COALESCE((SELECT MAX(t.position) FROM playlist_tracks t WHERE t.playlist_id=rp.playlist_id),0)+1 FROM song_request_playlists rp JOIN song_requests r ON r.id=rp.request_id JOIN playlists p ON p.id=rp.playlist_id JOIN profiles owner ON owner.id=p.profile_id JOIN media m ON m.user_id=r.user_id AND m.youtube_video_id=r.video_id WHERE r.user_id=? AND r.video_id=? AND r.status='approved' AND owner.user_id=r.user_id AND p.profile_id=r.profile_id").bind(job.user_id,job.video_id),

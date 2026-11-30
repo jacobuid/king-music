@@ -8,7 +8,7 @@ test('adult discovery imports require an unlocked adult, reuse songs, and defaul
  assert.equal(calls.length,0)
  const results=await worker.fetch(req('/api/discovery/search?q=Artist'),env);assert.equal(results.status,200);assert.equal((await results.json()).results.length,1)
  assert.equal((await worker.fetch(req('/api/discovery/search?q=Artist'),env)).status,429)
- const imported=await worker.fetch(req('/api/discovery/song',{body:{videoId:'abcdefghijk',title:'New song',artist:'Artist',kidsAllowed:true}}),env);assert.equal(imported.status,202);assert.equal((await imported.json()).queued,1)
+ const imported=await worker.fetch(req('/api/discovery/song',{body:{videoId:'abcdefghijk',title:'New song',artist:'Artist'}}),env);assert.equal(imported.status,202);assert.equal((await imported.json()).queued,1)
  const job=db.prepare("SELECT * FROM import_jobs WHERE video_id='abcdefghijk'").get()
  const foreignId='22222222-2222-4222-8222-222222222222';db.prepare('INSERT INTO import_jobs(id,profile_id,user_id,video_id,title) VALUES(?,?,?,?,?)').run(foreignId,'foreign','u2','abcdefghij2','Other account')
  const jobs=await (await worker.fetch(req('/api/discovery/imports?videoIds=abcdefghijk,abcdefghij2'),env)).json();assert.deepEqual(jobs.jobs.map(job=>job.id),[job.id])
