@@ -126,6 +126,23 @@
 }
 
 .km-playlist-songs-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%}
+.km-playlist-detail { row-gap:28px }
+.km-playlist-page-header { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:18px; border-bottom:1px solid var(--km-border) }
+.km-playlist-page-header .km-detail-back { margin:0; justify-content:flex-start; color:var(--km-muted) }
+.km-playlist-page-header>.km-btn--primary { flex-shrink:0 }
+.km-playlist-detail .km-detail-summary>.km-detail-cover { width:80px; height:80px; margin:0 auto; flex-shrink:0 }
+.km-playlist-detail .km-detail-cover .km-detail-edit-cover { width:44px; height:44px; padding:10px; bottom:18px; right:18px }
+.km-playlist-detail .km-detail-toolbar { flex-direction:column; align-items:flex-start; gap:22px; margin-bottom:24px }
+.km-playlist-detail .km-detail-toolbar .km-search { width:100%; max-width:none; flex:none }
+@media(max-width:1100px) {
+ .km-playlist-detail .km-detail-summary { grid-template-columns:80px minmax(0,1fr) }
+}
+@media(max-width:639px) {
+ .km-playlist-page-header { gap:12px; padding-bottom:16px }
+ .km-playlist-page-header>.km-btn--primary { padding:12px 14px }
+ .km-playlist-detail { row-gap:24px }
+ .km-playlist-detail .km-detail-toolbar { gap:16px }
+}
 .km-add-songs-dialog{width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--km-border);border-radius:22px;background:var(--km-surface);color:var(--km-text);overflow:hidden}
 .km-add-songs-dialog[open]{display:flex;flex-direction:column}
 .km-add-songs-dialog::backdrop{background:#000a;backdrop-filter:blur(6px)}
